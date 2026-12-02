@@ -79,6 +79,8 @@ label.f > *{color:var(--text)}
 .visit-tag{margin:10px 0 0;padding:6px 10px;border-radius:8px;background:#FFEDD5;color:#9A3412;font-weight:600;font-size:14px;word-break:break-word}
 .report-box{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--card);resize:vertical;min-height:90px}
 .report-view{margin-top:10px;padding:8px 10px;border-left:3px solid var(--accent, #FBA619);background:rgba(251,166,25,.08);border-radius:6px;white-space:pre-wrap;word-break:break-word}
+.report-view .rep-btn{float:right;margin-top:-4px;text-transform:none;letter-spacing:0}
+.rep-edit textarea{width:100%;margin-top:4px}
 .report-view > span{display:block;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px}
 .rep-row td{border-top:0;padding-top:0;white-space:pre-wrap;word-break:break-word}
 .tbox > span{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
@@ -1958,7 +1960,7 @@ firebase/compat/app/dist/esm/index.esm.js:
  */
 (function () {
   "use strict";
-  var DEFAULTS = { company: "Velox Innovations", weekOff: [0], captureLocation: true, allowVisits: true, allowWfh: true, leavePerMonth: 1, leaveFrom: "2026-11", workRules: true, lateAfter: "10:00", minHours: 8, halfDayLeave: "17:00", timezone: "Asia/Kolkata", tzOffsetMin: 330 };
+  var DEFAULTS = { company: "Velox Innovations", weekOff: [0], captureLocation: true, allowVisits: true, allowWfh: true, leavePerMonth: 1, leaveFrom: "2026-11", workRules: true, lateAfter: "10:00", minHours: 8, halfDayLeave: "17:00", reminders: true, remindIn: "09:45", timezone: "Asia/Kolkata", tzOffsetMin: 330 };
   var STAFF_DOMAIN = "staff.velox-attendance.app";
   var app, auth, db, cfgCache = null, me = null; // me = {role, empId?}
 
@@ -2040,7 +2042,7 @@ firebase/compat/app/dist/esm/index.esm.js:
 
   function toReport(doc) {
     var x = doc.data({ serverTimestamps: "estimate" });
-    return { date: x.y + "-" + pad(x.m) + "-" + pad(x.d), empId: x.empId, text: x.text || "", at: x.at ? tsToStamp(x.at) : "" };
+    return { date: x.y + "-" + pad(x.m) + "-" + pad(x.d), empId: x.empId, text: x.text || "", at: x.at ? tsToStamp(x.at) : "", editedBy: x.editedBy || "" };
   }
   // Work reports need the newer security rules; with older rules the read is refused, so show none.
   function monthReports(q) {
@@ -2063,7 +2065,7 @@ firebase/compat/app/dist/esm/index.esm.js:
   }
   function publicSettings() {
     var c = cfgCache || DEFAULTS;
-    return { company: c.company, weekOff: c.weekOff || [], captureLocation: c.captureLocation !== false, allowVisits: c.allowVisits !== false, allowWfh: c.allowWfh !== false, leavePerMonth: c.leavePerMonth == null ? 1 : +c.leavePerMonth, leaveFrom: c.leaveFrom || DEFAULTS.leaveFrom, workRules: c.workRules !== false, lateAfter: c.lateAfter || DEFAULTS.lateAfter, minHours: c.minHours == null ? DEFAULTS.minHours : +c.minHours, halfDayLeave: c.halfDayLeave || DEFAULTS.halfDayLeave, timezone: c.timezone,
+    return { company: c.company, weekOff: c.weekOff || [], captureLocation: c.captureLocation !== false, allowVisits: c.allowVisits !== false, allowWfh: c.allowWfh !== false, leavePerMonth: c.leavePerMonth == null ? 1 : +c.leavePerMonth, leaveFrom: c.leaveFrom || DEFAULTS.leaveFrom, workRules: c.workRules !== false, lateAfter: c.lateAfter || DEFAULTS.lateAfter, minHours: c.minHours == null ? DEFAULTS.minHours : +c.minHours, halfDayLeave: c.halfDayLeave || DEFAULTS.halfDayLeave, reminders: c.reminders !== false, remindIn: c.remindIn || DEFAULTS.remindIn, timezone: c.timezone,
              geoEnabled: !!c.geoEnabled, officeLat: c.officeLat == null ? null : c.officeLat, officeLng: c.officeLng == null ? null : c.officeLng, radiusM: c.radiusM || 200 };
   }
 
@@ -2197,6 +2199,19 @@ firebase/compat/app/dist/esm/index.esm.js:
     });
   }
 
+  /* Master adds, changes or clears any employee's work report for any day. */
+  function saveReportMaster(p) {
+    var empId = String(p.empId || ""), date = String(p.date || "");
+    if (!empId || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return err("Choose an employee and a day.");
+    var a = date.split("-"), ref = db.collection("reports").doc(ridFromDate(empId, date));
+    var text = String(p.text || "").replace(/\r\n/g, "\n").trim().slice(0, 2000);
+    if (!text) return ref.delete().then(function () { return null; });
+    return db.collection("employees").doc(empId).get().then(function (e) {
+      return ref.set({ empId: empId, name: (e.data() || {}).name || empId, y: +a[0], m: +a[1], d: +a[2], text: text,
+                       at: firebase.firestore.FieldValue.serverTimestamp(), editedBy: "MASTER" });
+    }).then(function () { return ref.get(); }).then(toReport);
+  }
+
   /* ---------- master ---------- */
   function monthData(p) {
     var ym = String(p.month || nowParts().date.slice(0, 7));
@@ -2290,6 +2305,8 @@ firebase/compat/app/dist/esm/index.esm.js:
     if (s.lateAfter != null && /^\d{2}:\d{2}$/.test(s.lateAfter)) upd.lateAfter = s.lateAfter;
     if (s.halfDayLeave != null && /^\d{2}:\d{2}$/.test(s.halfDayLeave)) upd.halfDayLeave = s.halfDayLeave;
     if (s.minHours != null) upd.minHours = Math.max(1, Math.min(16, Math.round((+s.minHours || 8) * 4) / 4));
+    if (s.reminders != null) upd.reminders = !!s.reminders;
+    if (s.remindIn != null && /^\d{2}:\d{2}$/.test(s.remindIn)) upd.remindIn = s.remindIn;
     if (s.leaveFrom != null && /^\d{4}-\d{2}$/.test(s.leaveFrom)) upd.leaveFrom = s.leaveFrom;
     if (s.geoEnabled != null) upd.geoEnabled = !!s.geoEnabled;
     if (s.officeLat != null && s.officeLng != null) { upd.officeLat = +s.officeLat; upd.officeLng = +s.officeLng; }
@@ -2331,6 +2348,7 @@ firebase/compat/app/dist/esm/index.esm.js:
     saveRecord: function (p) { return requireRole("master").then(function () { return saveRecord(p); }); },
     saveEmployee: function (p) { return requireRole("master").then(function () { return saveEmployee(p); }); },
     deleteEmployee: function (p) { return requireRole("master").then(function () { return deleteEmployee(p); }); },
+    saveReportMaster: function (p) { return requireRole("master").then(function () { return saveReportMaster(p); }); },
     saveSettings: function (p) { return requireRole("master").then(function () { return saveSettings(p); }); },
     logout: function () { me = null; return authReady().then(function () { return auth.signOut(); }); }
   };
@@ -2519,6 +2537,7 @@ function render(){
 }
 $("#logout").addEventListener("click", function(){
   if(!window.confirm("Log out of this device?")) return;
+  try{ if(hasNative()) AndroidBridge.setReminders(JSON.stringify({on:false})); }catch(x){} remT.forEach(clearTimeout); remT=[];
   call("logout").catch(function(){}); setSession(null); S.session=null; S.emp=null; S.md={}; S.tab="today"; S.loginRole="employee"; render();
 });
 
@@ -2590,6 +2609,7 @@ function renderEmployee(){
   h+='<div class="card" id="reportCard"><div class="row" style="margin-bottom:8px"><b class="grow">Today’s work report</b>'+(tr.at?'<span class="muted small">Saved '+esc(tr.at.slice(11))+'</span>':'')+'</div>'
     +'<textarea id="workReport" rows="4" maxlength="2000" class="report-box" placeholder="What did you work on today? Tasks, sites, customers, progress…">'+esc(tr.text||"")+'</textarea>'
     +'<div class="row" style="margin-top:8px"><span class="muted small grow">You can change it until the end of the day. The master sees it.</span><button class="btn primary" id="saveReport">Save report</button></div></div>';
+  h+=reminderCard();
   // month history
   var recs = {}, reps = {}; d.records.forEach(function(r){ recs[r.date]=r; });
   (d.reports||[]).forEach(function(r){ if(r.text){ reps[r.date]=r.text; if(!recs[r.date]) recs[r.date]={date:r.date}; } });
@@ -2611,7 +2631,82 @@ function renderEmployee(){
   $("#view").innerHTML=h;
   var tick=function(){ var c=$("#clock"); if(!c){ clearInterval(clockT); return; } var n=new Date(); try{ c.textContent=n.toLocaleTimeString("en-US",{timeZone:S.settings.timezone||undefined,hour:"numeric",minute:"2-digit",second:"2-digit"}); }catch(x){ c.textContent=n.toLocaleTimeString(); } };
   tick(); clockT=setInterval(tick,1000);
+  syncReminders();
 }
+
+/* ---------- reminders: entry, exit and work report ----------
+   Android app: real phone notifications (at set times, and when arriving at / leaving the office area).
+   Other devices: reminders while the app is open, and a calendar file with daily reminders (iPhone). */
+function officeEpoch(date, hm){ var a=date.split("-"), t=hm.split(":"); return Date.UTC(+a[0],+a[1]-1,+a[2],+t[0],+t[1]) - (S.settings.tzOffsetMin||330)*60000; }
+window.reminderPlan=reminderPlan;
+function reminderPlan(){
+  var d=S.emp, st=S.settings||{}; if(!d) return {on:false};
+  var t=d.today||{}, sh=(d.openYesterday&&!t.in)?d.openYesterday:t, base=sh.date||d.now.date;
+  var plan={on:st.reminders!==false, empId:d.employee.id, today:d.now.date, weekOff:st.weekOff||[], remindIn:st.remindIn||"09:45", tz:st.tzOffsetMin||330,
+    entryDone:!!(t.in||t.status==="L"||t.status==="W"), shiftOpen:!!(sh.in&&!sh.out), entryAt:0, exitDue:0, exitAt:0,
+    reportDone:!!(d.todayReport&&d.todayReport.text), away:!!sh.inVisit, lat:null, lng:null, radius:0};
+  if(sh.in){
+    plan.entryAt=officeEpoch(base, sh.in);
+    var due=dueOut(sh); if(!due){ var mm=(toMin(sh.in)+Math.round((+st.minHours||8)*60))%1440; due=pad(Math.floor(mm/60))+":"+pad(mm%60); }
+    plan.exitDue=officeEpoch(base, due); if(plan.exitDue<plan.entryAt) plan.exitDue+=86400000;
+    if(sh.out){ plan.exitAt=officeEpoch(base, sh.out); if(plan.exitAt<plan.entryAt) plan.exitAt+=86400000; }
+  }
+  if(st.officeLat!=null && st.officeLng!=null){ plan.lat=+st.officeLat; plan.lng=+st.officeLng; plan.radius=+st.radiusM||200; }
+  return plan;
+}
+function hasNative(){ return !!(window.AndroidBridge && AndroidBridge.setReminders); }
+var remT=[];
+function syncReminders(){
+  var plan=reminderPlan();
+  if(hasNative()){ try{ AndroidBridge.setReminders(JSON.stringify(plan)); }catch(x){} return; }
+  remT.forEach(clearTimeout); remT=[];
+  if(!plan.on) return;
+  var now=Date.now(), at=function(ms, title, body){ if(ms>now && ms-now<16*3600000) remT.push(setTimeout(function(){ remindNow(title, body); }, ms-now)); };
+  var wd=parseYmd(plan.today).getDay();
+  if(!plan.entryDone && (plan.weekOff||[]).indexOf(wd)<0) at(officeEpoch(plan.today, plan.remindIn), "Mark your entry", "You have not marked entry today.");
+  if(plan.shiftOpen) at(plan.exitDue, "Mark your exit", plan.reportDone?"Your hours are done. Mark exit before you leave.":"Your hours are done. Mark exit and add today’s work report before you leave.");
+  if(plan.exitAt && !plan.reportDone) at(plan.exitAt+15*60000, "Add today’s work report", "Write what you worked on today.");
+}
+function remindNow(title, body){
+  toast(title+". "+body, 9000);
+  try{ if(window.Notification && Notification.permission==="granted") new Notification(title, {body:body, icon:"data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiB3aWR0aD0iMzc2LjA1MzIiIGhlaWdodD0iMTE0LjkzOTM5IiB2aWV3Qm94PSIwIDAgMzc2LjA1MzIgMTE0LjkzOTM5IiB4bWxuczpjMnBhPSJodHRwOi8vYzJwYS5vcmcvbWFuaWZlc3QiPgo8ZGVmcz4KPGNsaXBQYXRoIGlkPSJjbGlwLTAiPgo8cGF0aCBjbGlwLXJ1bGU9Im5vbnplcm8iIGQ9Ik0gMjczIDYzIEwgMzExIDYzIEwgMzExIDExNC43NjU2MjUgTCAyNzMgMTE0Ljc2NTYyNSBaIE0gMjczIDYzICIvPgo8L2NsaXBQYXRoPgo8Y2xpcFBhdGggaWQ9ImNsaXAtMSI+CjxwYXRoIGNsaXAtcnVsZT0ibm9uemVybyIgZD0iTSAyNzMgMC4xMTMyODEgTCAzMTEgMC4xMTMyODEgTCAzMTEgNTIgTCAyNzMgNTIgWiBNIDI3MyAwLjExMzI4MSAiLz4KPC9jbGlwUGF0aD4KPGNsaXBQYXRoIGlkPSJjbGlwLTIiPgo8cGF0aCBjbGlwLXJ1bGU9Im5vbnplcm8iIGQ9Ik0gMzM1IDEgTCAzNzUuMTA5Mzc1IDEgTCAzNzUuMTA5Mzc1IDU1IEwgMzM1IDU1IFogTSAzMzUgMSAiLz4KPC9jbGlwUGF0aD4KPGNsaXBQYXRoIGlkPSJjbGlwLTMiPgo8cGF0aCBjbGlwLXJ1bGU9Im5vbnplcm8iIGQ9Ik0gMzM1IDYwIEwgMzc1LjEwOTM3NSA2MCBMIDM3NS4xMDkzNzUgMTEzIEwgMzM1IDExMyBaIE0gMzM1IDYwICIvPgo8L2NsaXBQYXRoPgo8L2RlZnM+CjxwYXRoIGZpbGwtcnVsZT0ibm9uemVybyIgZmlsbD0icmdiKDEzLjY2ODgyMyUsIDEyLjE5NDgyNCUsIDEyLjUyODk5MiUpIiBmaWxsLW9wYWNpdHk9IjEiIGQ9Ik0gMTI1LjMxNjQwNiA0Mi42OTkyMTkgTCAxMzkuMTI1IDQzLjM2NzE4OCBMIDE0NC4zMTY0MDYgMS45MzM1OTQgTCAxMzAuNDE3OTY5IDEuOTMzNTk0IEwgMTI1LjMxNjQwNiA0Mi42OTkyMTkgIi8+CjxwYXRoIGZpbGwtcnVsZT0ibm9uemVybyIgZmlsbD0icmdiKDEzLjY2ODgyMyUsIDEyLjE5NDgyNCUsIDEyLjUyODk5MiUpIiBmaWxsLW9wYWNpdHk9IjEiIGQ9Ik0gMTE2LjYwNTQ2OSAxMTIuODYzMjgxIEwgMTMwLjQxNzk2OSAxMTIuODYzMjgxIEwgMTM1LjU3ODEyNSA3MS42Nzk2ODggTCAxMTEuNTg5ODQ0IDcyLjg0Mzc1IEwgMTE2LjYwNTQ2OSAxMTIuODYzMjgxICIvPgo8cGF0aCBmaWxsLXJ1bGU9Im5vbnplcm8iIGZpbGw9InJnYigxMy42Njg4MjMlLCAxMi4xOTQ4MjQlLCAxMi41Mjg5OTIlKSIgZmlsbC1vcGFjaXR5PSIxIiBkPSJNIDExNi42MDU0NjkgMS45MzM1OTQgTCAxMDIuNzA3MDMxIDEuOTMzNTk0IEwgMTA3LjcwNzAzMSA0MS44NDM3NSBMIDEyMS42MjUgNDIuNTE5NTMxIEwgMTE2LjYwNTQ2OSAxLjkzMzU5NCAiLz4KPHBhdGggZmlsbC1ydWxlPSJub256ZXJvIiBmaWxsPSJyZ2IoMTMuNjY4ODIzJSwgMTIuMTk0ODI0JSwgMTIuNTI4OTkyJSkiIGZpbGwtb3BhY2l0eT0iMSIgZD0iTSAxNjguNzgxMjUgNDQuODA0Njg4IEwgMTgyLjY3OTY4OCA0NS40NzY1NjIgTCAxODIuNjc5Njg4IDE1LjgzMjAzMSBMIDE5Ni40OTIxODggMTUuODMyMDMxIEwgMTk2LjQ5MjE4OCAxLjkzMzU5NCBMIDE2OC43ODEyNSAxLjkzMzU5NCBMIDE2OC43ODEyNSA0NC44MDQ2ODggIi8+CjxwYXRoIGZpbGwtcnVsZT0ibm9uemVybyIgZmlsbD0icmdiKDEzLjY2ODgyMyUsIDEyLjE5NDgyNCUsIDEyLjUyODk5MiUpIiBmaWxsLW9wYWNpdHk9IjEiIGQ9Ik0gMTgyLjY3OTY4OCA2OS4zOTg0MzggTCAxNjguNzgxMjUgNzAuMDc0MjE5IEwgMTY4Ljc4MTI1IDExMi44NjMyODEgTCAxOTYuNDkyMTg4IDExMi44NjMyODEgTCAxOTYuNDkyMTg4IDk4Ljk2NDg0NCBMIDE4Mi42Nzk2ODggOTguOTY0ODQ0IEwgMTgyLjY3OTY4OCA2OS4zOTg0MzggIi8+CjxwYXRoIGZpbGwtcnVsZT0ibm9uemVybyIgZmlsbD0icmdiKDEzLjY2ODgyMyUsIDEyLjE5NDgyNCUsIDEyLjUyODk5MiUpIiBmaWxsLW9wYWNpdHk9IjEiIGQ9Ik0gMjM0Ljg1NTQ2OSA2Ni44NzUgTCAyMjAuOTU3MDMxIDY3LjU0Njg3NSBMIDIyMC45NTcwMzEgMTEyLjg2MzI4MSBMIDI0OC42Njc5NjkgMTEyLjg2MzI4MSBMIDI0OC42Njc5NjkgOTguOTY0ODQ0IEwgMjM0Ljg1NTQ2OSA5OC45NjQ4NDQgTCAyMzQuODU1NDY5IDY2Ljg3NSAiLz4KPHBhdGggZmlsbC1ydWxlPSJub256ZXJvIiBmaWxsPSJyZ2IoMTMuNjY4ODIzJSwgMTIuMTk0ODI0JSwgMTIuNTI4OTkyJSkiIGZpbGwtb3BhY2l0eT0iMSIgZD0iTSAyMzQuODU1NDY5IDEuOTMzNTk0IEwgMjIwLjk1NzAzMSAxLjkzMzU5NCBMIDIyMC45NTcwMzEgNDcuMzMyMDMxIEwgMjM0Ljg1NTQ2OSA0OC4wMDM5MDYgTCAyMzQuODU1NDY5IDEuOTMzNTk0ICIvPgo8ZyBjbGlwLXBhdGg9InVybCgjY2xpcC0wKSI+CjxwYXRoIGZpbGwtcnVsZT0ibm9uemVybyIgZmlsbD0icmdiKDEzLjY2ODgyMyUsIDEyLjE5NDgyNCUsIDEyLjUyODk5MiUpIiBmaWxsLW9wYWNpdHk9IjEiIGQ9Ik0gMjk2LjQ2MDkzOCA5Ny43MjY1NjIgQyAyOTYuNDYwOTM4IDk4Ljk5MjE4OCAyOTYuMDE5NTMxIDEwMC4wNzAzMTIgMjk1LjE0MDYyNSAxMDAuOTQ5MjE5IEMgMjk0LjE5OTIxOSAxMDEuODMyMDMxIDI5My4wOTc2NTYgMTAyLjI3MzQzOCAyOTEuODI4MTI1IDEwMi4yNzM0MzggQyAyOTAuNTU4NTk0IDEwMi4yNzM0MzggMjg5LjQ4NDM3NSAxMDEuODMyMDMxIDI4OC42MDE1NjIgMTAwLjk0OTIxOSBDIDI4Ny42NjQwNjIgMTAwLjA3MDMxMiAyODcuMTk1MzEyIDk4Ljk5MjE4OCAyODcuMTk1MzEyIDk3LjcyNjU2MiBMIDI4Ny4xOTUzMTIgNjQuMzM1OTM4IEwgMjczLjEzMjgxMiA2NS4wMTk1MzEgTCAyNzMuMTMyODEyIDk2LjA3MDMxMiBDIDI3My4xMzI4MTIgMTAxLjE5OTIxOSAyNzQuOTUzMTI1IDEwNS42MDkzNzUgMjc4LjU5Mzc1IDEwOS4zMDQ2ODggQyAyODIuMjg5MDYyIDExMi45NDUzMTIgMjg2LjY5OTIxOSAxMTQuNzY1NjI1IDI5MS44MjgxMjUgMTE0Ljc2NTYyNSBDIDI5Ny4wMTE3MTkgMTE0Ljc2NTYyNSAzMDEuNDI1NzgxIDExMi45NDUzMTIgMzA1LjA2NjQwNiAxMDkuMzA0Njg4IEMgMzA4Ljc1NzgxMiAxMDUuNjA5Mzc1IDMxMC42MDU0NjkgMTAxLjE5OTIxOSAzMTAuNjA1NDY5IDk2LjA3MDMxMiBMIDMxMC42MDU0NjkgNjMuMjAzMTI1IEwgMjk2LjQ2MDkzOCA2My44OTA2MjUgTCAyOTYuNDYwOTM4IDk3LjcyNjU2MiAiLz4KPC9nPgo8ZyBjbGlwLXBhdGg9InVybCgjY2xpcC0xKSI+CjxwYXRoIGZpbGwtcnVsZT0ibm9uemVybyIgZmlsbD0icmdiKDEzLjY2ODgyMyUsIDEyLjE5NDgyNCUsIDEyLjUyODk5MiUpIiBmaWxsLW9wYWNpdHk9IjEiIGQ9Ik0gMjkxLjgyODEyNSAwLjExMzI4MSBDIDI4Ni42OTkyMTkgMC4xMTMyODEgMjgyLjI4OTA2MiAxLjkzMzU5NCAyNzguNTkzNzUgNS41NzQyMTkgQyAyNzQuOTUzMTI1IDkuMjY5NTMxIDI3My4xMzI4MTIgMTMuNjc5Njg4IDI3My4xMzI4MTIgMTguODA4NTk0IEwgMjczLjEzMjgxMiA0OS44NTU0NjkgTCAyODcuMTk1MzEyIDUwLjUzOTA2MiBMIDI4Ny4xOTUzMTIgMTcuMTUyMzQ0IEMgMjg3LjE5NTMxMiAxNS44ODY3MTkgMjg3LjY2NDA2MiAxNC44MTI1IDI4OC42MDU0NjkgMTMuOTI5Njg4IEMgMjg5LjQ4NDM3NSAxMi45OTIxODggMjkwLjU1ODU5NCAxMi41MjM0MzggMjkxLjgyODEyNSAxMi41MjM0MzggQyAyOTMuMDk3NjU2IDEyLjUyMzQzOCAyOTQuMTk5MjE5IDEyLjk5MjE4OCAyOTUuMTM2NzE5IDEzLjkyOTY4OCBDIDI5Ni4wMTk1MzEgMTQuODEyNSAyOTYuNDYwOTM4IDE1Ljg4NjcxOSAyOTYuNDYwOTM4IDE3LjE1MjM0NCBMIDI5Ni40NjA5MzggNTAuOTg4MjgxIEwgMzEwLjYwNTQ2OSA1MS42NzE4NzUgTCAzMTAuNjA1NDY5IDE4LjgwODU5NCBDIDMxMC42MDU0NjkgMTMuNjc5Njg4IDMwOC43NTc4MTIgOS4yNjk1MzEgMzA1LjA2NjQwNiA1LjU3NDIxOSBDIDMwMS40MjE4NzUgMS45MzM1OTQgMjk3LjAxMTcxOSAwLjExMzI4MSAyOTEuODI4MTI1IDAuMTEzMjgxICIvPgo8L2c+CjxnIGNsaXAtcGF0aD0idXJsKCNjbGlwLTIpIj4KPHBhdGggZmlsbC1ydWxlPSJub256ZXJvIiBmaWxsPSJyZ2IoMTMuNjY4ODIzJSwgMTIuMTk0ODI0JSwgMTIuNTI4OTkyJSkiIGZpbGwtb3BhY2l0eT0iMSIgZD0iTSAzNjIuNzgxMjUgNTQuMTk5MjE5IEwgMzc1LjEwOTM3NSAxLjkzMzU5NCBMIDM2MS4yOTI5NjkgMS45MzM1OTQgTCAzNTUuMDg5ODQ0IDI4LjA3NDIxOSBMIDM0OC45Njg3NSAxLjkzMzU5NCBMIDMzNS4wNzQyMTkgMS45MzM1OTQgTCAzNDcuMTk5MjE5IDUzLjQ0NTMxMiBMIDM2Mi43ODEyNSA1NC4xOTkyMTkgIi8+CjwvZz4KPGcgY2xpcC1wYXRoPSJ1cmwoI2NsaXAtMykiPgo8cGF0aCBmaWxsLXJ1bGU9Im5vbnplcm8iIGZpbGw9InJnYigxMy42Njg4MjMlLCAxMi4xOTQ4MjQlLCAxMi41Mjg5OTIlKSIgZmlsbC1vcGFjaXR5PSIxIiBkPSJNIDM0Ny4xOTkyMTkgNjEuNDMzNTk0IEwgMzM1LjA3NDIxOSAxMTIuODYzMjgxIEwgMzQ4Ljk2ODc1IDExMi44NjMyODEgTCAzNTUuMDg5ODQ0IDg2LjcyMjY1NiBMIDM2MS4yOTI5NjkgMTEyLjg2MzI4MSBMIDM3NS4xMDkzNzUgMTEyLjg2MzI4MSBMIDM2Mi44MjAzMTIgNjAuNjc1NzgxIEwgMzQ3LjE5OTIxOSA2MS40MzM1OTQgIi8+CjwvZz4KPHBhdGggZmlsbC1ydWxlPSJub256ZXJvIiBmaWxsPSJyZ2IoODIuMDE5MDQzJSwgODIuNTk4ODc3JSwgODMuMjI3NTM5JSkiIGZpbGwtb3BhY2l0eT0iMSIgZD0iTSAwIDcwLjY2NDA2MiBMIDI2LjQ1MzEyNSA3MC42NjQwNjIgTCAyNi40NTMxMjUgNDQuMjEwOTM4IEwgMCA0NC4yMTA5MzggWiBNIDAgNzAuNjY0MDYyICIvPgo8cGF0aCBmaWxsLXJ1bGU9Im5vbnplcm8iIGZpbGw9InJnYig3My42OTA3OTYlLCA3NC40NDMwNTQlLCA3NS4yODY4NjUlKSIgZmlsbC1vcGFjaXR5PSIxIiBkPSJNIDMwLjQ3NjU2MiA3MC42NjQwNjIgTCA1Ni45Mjk2ODggNzAuNjY0MDYyIEwgNTYuOTI5Njg4IDQ0LjIxMDkzOCBMIDMwLjQ3NjU2MiA0NC4yMTA5MzggWiBNIDMwLjQ3NjU2MiA3MC42NjQwNjIgIi8+CjxwYXRoIGZpbGwtcnVsZT0ibm9uemVybyIgZmlsbD0icmdiKDU3LjcyODU3NyUsIDU4LjU1MjU1MSUsIDU5LjU3OTQ2OCUpIiBmaWxsLW9wYWNpdHk9IjEiIGQ9Ik0gNjEuMDgyMDMxIDcwLjY2NDA2MiBMIDg3LjUzNTE1NiA3MC42NjQwNjIgTCA4Ny41MzUxNTYgNDQuMjEwOTM4IEwgNjEuMDgyMDMxIDQ0LjIxMDkzOCBaIE0gNjEuMDgyMDMxIDcwLjY2NDA2MiAiLz4KPHBhdGggZmlsbC1ydWxlPSJub256ZXJvIiBmaWxsPSJyZ2IoOTguMDkyNjUxJSwgNjUuMDM5MDYyJSwgOS45OTE0NTUlKSIgZmlsbC1vcGFjaXR5PSIxIiBkPSJNIDkyLjIwMzEyNSA0NC4yMTA5MzggTCA5Mi4yMDMxMjUgNzAuNjY0MDYyIEwgMTY4Ljc4MTI1IDY2Ljk1NzAzMSBMIDE2OC43ODEyNSA0Ny45MjE4NzUgTCA5Mi4yMDMxMjUgNDQuMjEwOTM4ICIvPgo8cGF0aCBmaWxsLXJ1bGU9Im5vbnplcm8iIGZpbGw9InJnYig5OC4wOTI2NTElLCA2NS4wMzkwNjIlLCA5Ljk5MTQ1NSUpIiBmaWxsLW9wYWNpdHk9IjEiIGQ9Ik0gMzY1LjMxMjUgNTcuNDM3NSBMIDE5Ni40MTQwNjIgNDkuMjU3ODEyIEwgMTk2LjQxNDA2MiA2NS42MTcxODggTCAzNjUuMzEyNSA1Ny40Mzc1ICIvPgo8cGF0aCBmaWxsLXJ1bGU9Im5vbnplcm8iIGZpbGw9InJnYig0Mi43MTg1MDYlLCA0My4yODE1NTUlLCA0NC4yMjkxMjYlKSIgZmlsbC1vcGFjaXR5PSIxIiBkPSJNIDE5Ni40MTQwNjIgNDkuMjU3ODEyIEwgMTY4Ljc4MTI1IDQ3LjkyMTg3NSBMIDE2OC43ODEyNSA2Ni45NTcwMzEgTCAxOTYuNDE0MDYyIDY1LjYyMTA5NCBMIDE5Ni40MTQwNjIgNDkuMjU3ODEyICIvPgo8bWV0YWRhdGE+PGMycGE6bWFuaWZlc3Q+QUFBV2dtcDFiV0lBQUFBZWFuVnRaR015Y0dFQUVRQVFnQUFBcWdBNG0zRURZekp3WVFBQUFCWmNhblZ0WWdBQUFFZHFkVzFrWXpKdFlRQVJBQkNBQUFDcUFEaWJjUU4xY200Nll6SndZVG81Wm1FMlpUa3daUzFpWlRNekxUUm1Oell0WWpnM05DMDBaamRrWkRRMU5EYzRNREVBQUFBRGwycDFiV0lBQUFBcGFuVnRaR015WVhNQUVRQVFnQUFBcWdBNG0zRURZekp3WVM1aGMzTmxjblJwYjI1ekFBQUFBTHhxZFcxaUFBQUFSR3AxYldSalltOXlBQkVBRUlBQUFLb0FPSnR4RTJNeWNHRXVhVzVuY21Wa2FXVnVkQzUyTXdBQUFBQVlZekp6YUowaVdFYjgwV2hHcER3Q05MZjd3WXdBQUFCd1kySnZjcU5wWkdNNlptOXliV0YwYldsdFlXZGxMM04yWnl0NGJXeHFhVzV6ZEdGdVkyVkpSSGdzZUcxd09tbHBaRG96WldRNE56UTBNQzFtTkRNMExUUXdOemt0WVRNeFpDMWtNamRoWW1KbVpHUXpZalZzY21Wc1lYUnBiMjV6YUdsd2FIQmhjbVZ1ZEU5bUFBQUI0bXAxYldJQUFBQkJhblZ0WkdOaWIzSUFFUUFRZ0FBQXFnQTRtM0VUWXpKd1lTNWhZM1JwYjI1ekxuWXlBQUFBQUJoak1uTm9Za3pibDhIY2xkRjNacVdBUC9laDN3QUFBWmxqWW05eW9tZGhZM1JwYjI1emdxSm1ZV04wYVc5dWEyTXljR0V1YjNCbGJtVmthbkJoY21GdFpYUmxjbk9oYTJsdVozSmxaR2xsYm5SemdhSmpkWEpzZUMxelpXeG1JMnAxYldKbVBXTXljR0V1WVhOelpYSjBhVzl1Y3k5ak1uQmhMbWx1WjNKbFpHbGxiblF1ZGpOa2FHRnphRmdndllTQnFnVkpaNldZRStpQzN6MXNkSHc2ZVd1VGFMWDdpK01xNmxjSkp5U2tabUZqZEdsdmJuZ2RZMjl0TG1GdWRHaHliM0JwWXk1amJHRjFaR1V1Y0hKdmRtbGtaV1JxY0dGeVlXMWxkR1Z5YzZGNEgyTnZiUzVoYm5Sb2NtOXdhV011YjNKcFoybHVMV052Ym1acFpHVnVZMlZuZFc1cmJtOTNibXRrWlhOamNtbHdkR2x2Ym5obVEyeGhkV1JsSUhCeWIzWnBaR1ZrSUhSb2FYTWdabWxzWlNCaGRDQjBhR1VnY21WeGRXVnpkQ0J2WmlCaElIVnpaWElnWVc1a0lHMWhlU0JvWVhabElHTnlaV0YwWldRZ2IzSWdiVzlrYVdacFpXUWdkR2hsSUdacGJHVWdZMjl1ZEdWdWRITXViWE52Wm5SM1lYSmxRV2RsYm5TaFpHNWhiV1ZtUTJ4aGRXUmxjbUZzYkVGamRHbHZibk5KYm1Oc2RXUmxaUFVBQUFESWFuVnRZZ0FBQUVCcWRXMWtZMkp2Y2dBUkFCQ0FBQUNxQURpYmNSTmpNbkJoTG1oaGMyZ3VaR0YwWVFBQUFBQVlZekp6YUE5TGJWdzRKRkdhaFdwMnlUZ1M1OEFBQUFDQVkySnZjcVZqWVd4blpuTm9ZVEkxTm1Od1lXUk1BQUFBQUFBQUFBQUFBQUFBWkdoaGMyaFlJTjEzbnpuWGNwRUFBZUJ3dWFRZFR5ekxYeTZaOGoxZEZsZFdJa2UrYTBMQ1pHNWhiV1Z1YW5WdFltWWdiV0Z1YVdabGMzUnFaWGhqYkhWemFXOXVjNEdpWlhOMFlYSjBHUmJVWm14bGJtZDBhQmtlQkFBQUFqNXFkVzFpQUFBQUoycDFiV1JqTW1Oc0FCRUFFSUFBQUtvQU9KdHhBMk15Y0dFdVkyeGhhVzB1ZGpJQUFBQUNEMk5pYjNLbFkyRnNaMlp6YUdFeU5UWnBjMmxuYm1GMGRYSmxlRTF6Wld4bUkycDFiV0ptUFM5ak1uQmhMM1Z5Ympwak1uQmhPamxtWVRabE9UQmxMV0psTXpNdE5HWTNOaTFpT0RjMExUUm1OMlJrTkRVME56Z3dNUzlqTW5CaExuTnBaMjVoZEhWeVpXcHBibk4wWVc1alpVbEVlQ3g0YlhBNmFXbGtPamc1TjJOa056TTNMV1UxTW1VdE5ETmpPQzFpTTJZNUxUbGhNR1JpTjJJNVpEaGtOWEpqY21WaGRHVmtYMkZ6YzJWeWRHbHZibk9Eb21OMWNteDRMWE5sYkdZamFuVnRZbVk5WXpKd1lTNWhjM05sY25ScGIyNXpMMk15Y0dFdWFXNW5jbVZrYVdWdWRDNTJNMlJvWVhOb1dDQzloSUdxQlVsbnBaZ1Q2SUxmUFd4MGZEcDVhNU5vdGZ1TDR5cnFWd2tuSktKamRYSnNlQ3B6Wld4bUkycDFiV0ptUFdNeWNHRXVZWE56WlhKMGFXOXVjeTlqTW5CaExtRmpkR2x2Ym5NdWRqSmthR0Z6YUZnZzJlNnd6VUZhcjg4NTdSc0F5WmpQL09sZmNPbjRSZlBYOXFYMmFFOGRNdU9pWTNWeWJIZ3BjMlZzWmlOcWRXMWlaajFqTW5CaExtRnpjMlZ5ZEdsdmJuTXZZekp3WVM1b1lYTm9MbVJoZEdGa2FHRnphRmdneTlJbUgzRDY0UTIycHlpb1VDSXJGWFdFbmp6RzZRcStiWlRkTXE2ZWlhRjBZMnhoYVcxZloyVnVaWEpoZEc5eVgybHVabStqWkc1aGJXVnZRVzUwYUhKdmNHbGpJRVpwYkdWelozWmxjbk5wYjI1bE1TNHdMakJyYzNCbFkxWmxjbk5wYjI1bE1pNDBMakFBQUJBNGFuVnRZZ0FBQUNocWRXMWtZekpqY3dBUkFCQ0FBQUNxQURpYmNRTmpNbkJoTG5OcFoyNWhkSFZ5WlFBQUFCQUlZMkp2Y3RLRVdRSVNvZ0VtR0NGWkFnb3dnZ0lHTUlJQmphQURBZ0VDQWhSQTVhQUs3c0k1MEw2NGcvb0dRZ1U5WjFVVEFEQUtCZ2dxaGtqT1BRUURBekJKTVJjd0ZRWURWUVFLRXc1QmJuUm9jbTl3YVdNc0lGQkNRekV1TUN3R0ExVUVBeE1sUVc1MGFISnZjR2xqSUVOdmJuUmxiblFnUTNKbFpHVnVkR2xoYkhNZ1VtOXZkQ0JEUVRBZUZ3MHlOakE0TURjeE9EUXpOVFphRncweU9EQTRNRFl4T1RRek5UWmFNRVF4RnpBVkJnTlZCQW9URGtGdWRHaHliM0JwWXl3Z1VFSkRNU2t3SndZRFZRUURFeUJCYm5Sb2NtOXdhV01nUTJ4aGRXUmxJRU52Ym5SbGJuUWdVMmxuYm1sdVp6QlpNQk1HQnlxR1NNNDlBZ0VHQ0NxR1NNNDlBd0VIQTBJQUJKaDZDbXZMVUJnRkZOVTB2VUtsT1Z0RTZkamQxN0w1U3V3WDBMZW1GaXNCTTNka2QvM2N5anhGQTNRbzVTNDZmWDAvaWhZMFZaN21mYjlLRjcwM3Q1T2pXREJXTUE0R0ExVWREd0VCL3dRRUF3SUhnREFWQmdOVkhTVUVEakFNQmdvckJnRUVBWVBvWGdJQk1Bd0dBMVVkRXdFQi93UUNNQUF3SHdZRFZSMGpCQmd3Rm9BVXpsSGlCSUZPWkZzaitPUEV6NW8rbk1IWFhNSXdDZ1lJS29aSXpqMEVBd01EWndBd1pBSXdNWE1kRko0QmV0TExWWTdPUnVFOW5vcWJiQVpPWm4vYUFyWHlUd0ZBWmZLclB6eEYydlBvSk5mMStVQ2RnMVhHQWpCd1gxemQ5V0dxWWtxbUw1U0ZxdzFReVNqcjF6SmZwSk05KzFyZER3U1BMTU9QT2pLdWlYam9VL3BVVWVHOVJ3bWhZM0JoWkZrTm5nQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBUFpZUUVqa2l1dUNHTVk3dWhWdmVDVS9HY1UzWkdOb05WMVBZcFJlN201MmtJRnM2RmpKTWRhVk5KbTZqVHhzOGNSUUpuMjFaZmRpNWF1UEdUMzZDQ0FjUnc0PTwvYzJwYTptYW5pZmVzdD48L21ldGFkYXRhPjwvc3ZnPgo="}); }catch(x){}
+}
+function reminderCard(){
+  var st=S.settings||{}; if(st.reminders===false) return '';
+  var h='<div class="card" id="remCard"><div class="row" style="margin-bottom:6px"><b class="grow">Reminders</b>';
+  if(hasNative()){
+    var ok=""; try{ ok=AndroidBridge.reminderStatus(); }catch(x){}
+    h+=(ok==="ok"?'<span class="chip P">On</span>':'<button class="btn sm primary" data-act="remOn">Turn on</button>')+'</div>'
+      +'<div class="muted small">'+(ok==="ok"?'You get a phone notification to mark entry at '+fmt12(st.remindIn||"09:45")+' and when you reach the office, to mark exit when your hours are done or when you leave the office area, and to add your work report.'
+        : ok==="bg" ? 'Almost done: to be reminded when you leave the office, allow location “All the time” for Velox Attendance. Tap Turn on.'
+        : 'Get phone notifications to mark entry and exit, and to add your work report. Tap Turn on and allow notifications and location “All the time”.')+'</div></div>';
+  } else {
+    h+='<button class="btn sm" data-act="remCal">Add to my calendar</button></div>'
+      +'<div class="muted small">Adds daily calendar alerts on working days: “Mark entry” at '+fmt12(st.remindIn||"09:45")+' and “Mark exit and work report” at '+fmt12(st.halfDayLeave||"17:00")+'. While this app is open, it also reminds you when your hours are done.</div></div>';
+  }
+  return h;
+}
+window.onNativeResume=function(){ var c=$("#remCard"); if(c){ var t=document.createElement("div"); t.innerHTML=reminderCard(); if(t.firstChild) c.replaceWith(t.firstChild); } };
+function reminderIcs(){
+  var st=S.settings||{}, BY=["SU","MO","TU","WE","TH","FR","SA"], days=BY.filter(function(x,i){ return (st.weekOff||[]).indexOf(i)<0; }).join(",");
+  var d=new Date(Date.now()+86400000), ds=d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate()), stamp=new Date().toISOString().replace(/[-:]/g,"").slice(0,15)+"Z";
+  var ev=function(id, hm, title, desc){ var t=hm.replace(":","")+"00";
+    return ["BEGIN:VEVENT","UID:velox-"+id+"-"+(S.emp?S.emp.employee.id:"")+"@veloxattendance","DTSTAMP:"+stamp,"DTSTART:"+ds+"T"+t,"DURATION:PT5M","RRULE:FREQ=WEEKLY;BYDAY="+days,
+      "SUMMARY:"+title,"DESCRIPTION:"+desc,"URL:https://veloxattendance.github.io/","BEGIN:VALARM","ACTION:DISPLAY","DESCRIPTION:"+title,"TRIGGER:PT0M","END:VALARM","END:VEVENT"].join("\r\n"); };
+  return ["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Velox Innovations//Attendance//EN","CALSCALE:GREGORIAN",
+    ev("entry", st.remindIn||"09:45", "Mark entry - Velox Attendance", "Open Velox Attendance and tap Mark entry."),
+    ev("exit", st.halfDayLeave||"17:00", "Mark exit and work report - Velox Attendance", "Before you leave: add today's work report and tap Mark exit when your hours are done."),
+    "END:VCALENDAR",""].join("\r\n");
+}
+document.addEventListener("click", function(e){
+  var b=e.target.closest("[data-act=remOn],[data-act=remCal]"); if(!b) return;
+  if(b.dataset.act==="remOn"){ try{ AndroidBridge.enableReminders(); }catch(x){} return; }
+  var blob=new Blob([reminderIcs()],{type:"text/calendar"}), a=document.createElement("a");
+  a.href=URL.createObjectURL(blob); a.download="Velox-reminders.ics"; document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+  try{ if(window.Notification && Notification.permission==="default") Notification.requestPermission(); }catch(x){}
+  toast("Open the downloaded file and tap “Add all” to add the reminders to your calendar.", 8000);
+});
 function refreshEmployee(month){
   var s=S.session;
   return call("employeeLogin",{empId:s.empId, month:month}).then(function(d){ S.emp=d; S.settings=d.settings; render(); }, sessionError);
@@ -2620,7 +2715,7 @@ function sessionError(err){
   if(/PIN is wrong|inactive|log in again|not set up/.test(err.message)){ setSession(null); S.session=null; S.emp=null; render(); renderLogin(err.message); }
   else { toast(err.message); if(!S.emp && S.session && S.session.role==="employee") $("#view").innerHTML='<div class="card empty">'+esc(err.message)+'<br><br><button class="btn" id="retry">Try again</button></div>'; }
 }
-document.addEventListener("input", function(e){ if(e.target.id==="visitText") S.visitText=e.target.value; });
+document.addEventListener("input", function(e){ if(e.target.id==="visitText") S.visitText=e.target.value; if(e.target.dataset&&e.target.dataset.rep) S.repDraft=e.target.value; });
 document.addEventListener("click", function(e){
   if(e.target.id==="retry"){ render(); return; }
   var aw=e.target.closest("[data-away]");
@@ -2744,7 +2839,11 @@ function renderDay(){
         +(visitText(r)?'<div class="visit-tag">'+esc(visitText(r))+'</div>':'')
         +(remarks(r)?'<div class="visit-tag" style="background:#FEE2E2;color:#991B1B">'+esc(remarks(r))+'</div>':'')
         +(r.in&&!r.out&&S.date<ymd(new Date())?'<div class="visit-tag" style="background:#FEE2E2;color:#991B1B">Exit not marked. Type the exit time above.</div>':'')
-        +(function(){ var wr=(md.rmap||{})[S.date+"|"+e.id]; return wr?'<div class="report-view"><span>Work report · '+esc(wr.at.slice(11))+'</span>'+esc(wr.text)+'</div>':''; })()
+        +(function(){ var wr=(md.rmap||{})[S.date+"|"+e.id], ed=S.repEdit===S.date+"|"+e.id;
+          if(ed) return '<div class="report-view rep-edit"><span>Work report</span><textarea class="report-box" rows="4" maxlength="2000" data-rep="'+esc(e.id)+'" placeholder="What did '+esc(e.name)+' work on?">'+esc(S.repDraft!=null?S.repDraft:(wr?wr.text:""))+'</textarea>'
+            +'<div class="row" style="margin-top:6px"><span class="muted small grow">Leave it empty to remove the report.</span><button class="btn sm" data-act="repCancel">Cancel</button><button class="btn sm primary" data-act="repSave" data-id="'+esc(e.id)+'">Save report</button></div></div>';
+          return wr?'<div class="report-view"><span>Work report · '+esc(wr.at.slice(11))+(wr.editedBy==="MASTER"?' · edited by master':'')+'<button class="btn sm rep-btn" data-act="repEdit" data-id="'+esc(e.id)+'">Edit</button></span>'+esc(wr.text)+'</div>'
+            :'<div style="margin-top:8px"><button class="btn sm" data-act="repEdit" data-id="'+esc(e.id)+'">+ Add work report</button></div>'; })()
         +(r.editedBy?'<div class="muted small" style="margin-top:8px">Last change: '+esc(r.editedBy==="MASTER"?"Master":"Employee")+' · '+esc(r.editedAt)+'</div>':'')
         +'</div>';
     });
@@ -2775,6 +2874,17 @@ document.addEventListener("click", function(e){
   else if(act==="addEmp"){ openEmp(null); }
   else if(act==="editEmp"){ openEmp(b.dataset.id); }
   else if(act==="shareDay"){ shareDayImage(); }
+  else if(act==="repEdit"){ S.repEdit=S.date+"|"+b.dataset.id; S.repDraft=null; render(); var fid=b.dataset.id; setTimeout(function(){ var ta=document.querySelector('[data-rep="'+fid+'"]'); if(ta){ ta.focus(); ta.setSelectionRange(ta.value.length,ta.value.length); } },80); }
+  else if(act==="repCancel"){ S.repEdit=null; S.repDraft=null; render(); }
+  else if(act==="repSave"){
+    var rid=b.dataset.id, rdate=S.date, ta2=document.querySelector('[data-rep="'+rid+'"]'), rtxt=ta2?ta2.value:"";
+    b.disabled=true; b.textContent="Saving…";
+    call("saveReportMaster",{masterPin:mpin(), empId:rid, date:rdate, text:rtxt}).then(function(rep){
+      var md2=S.md[rdate.slice(0,7)]; if(md2){ md2.rmap=md2.rmap||{}; if(rep&&rep.text) md2.rmap[rdate+"|"+rid]=rep; else delete md2.rmap[rdate+"|"+rid];
+        md2.reports=(md2.reports||[]).filter(function(x){ return !(x.date===rdate&&x.empId===rid); }); if(rep&&rep.text) md2.reports.push(rep); }
+      S.repEdit=null; S.repDraft=null; render(); toast(rep&&rep.text?"Work report saved":"Work report removed");
+    }, function(err){ b.disabled=false; b.textContent="Save report"; toast(err.message, 8000); });
+  }
   else if(act==="dl"){ exportExcel("download"); }
   else if(act==="share"){ exportExcel("share"); }
   else if(act==="drive"){ exportExcel("drive"); }
@@ -2807,6 +2917,8 @@ document.addEventListener("change", function(e){
   }
   if(t.id==="setCompany"){ saveSettings({company:t.value.trim()}); }
   if(t.id==="setRules"){ saveSettings({workRules:t.checked}); }
+  if(t.id==="setRem"){ saveSettings({reminders:t.checked}); }
+  if(t.id==="setRemIn" && t.value){ saveSettings({remindIn:t.value}); }
   if(t.id==="setLate" && t.value){ saveSettings({lateAfter:t.value}); }
   if(t.id==="setHalfOut" && t.value){ saveSettings({halfDayLeave:t.value}); }
   if(t.id==="setMinH"){ saveSettings({minHours:+t.value||8}); }
@@ -3107,6 +3219,10 @@ function renderSettings(){
     +'<label class="f">Hours needed<input type="number" id="setMinH" min="1" max="16" step="0.25" value="'+(st.minHours||8)+'" style="width:90px"></label>'
     +'<label class="f">Late entry may leave at<input type="time" id="setHalfOut" value="'+esc(st.halfDayLeave||"17:00")+'"></label></div>'
     +'<div class="muted small" style="margin-top:6px">Entry up to this time is a full day and needs the full hours. A later entry is a half day and may leave at the set time. Days that end early are flagged “Short hours”. Night shifts (entry 4 PM to 5 AM) are not counted as late. You can always change a day’s status in Daily.</div></div>';
+  h+='<div class="card"><div style="font-weight:600;margin-bottom:8px">Reminders</div>'
+    +'<label class="row"><input type="checkbox" id="setRem"'+(st.reminders!==false?" checked":"")+'> Remind employees to mark entry and exit and to add the work report</label>'
+    +'<div class="row" style="margin-top:8px"><label class="f">Entry reminder at<input type="time" id="setRemIn" value="'+esc(st.remindIn||"09:45")+'"></label></div>'
+    +'<div class="muted small" style="margin-top:6px">Android app: a notification at this time on working days if entry is not marked, and when the employee reaches the office. Exit: when the hours are done, and when the employee leaves the office area without marking exit. Work report: shortly after exit if it is still empty. iPhone: the employee can add daily calendar alerts from the app.</div></div>';
   h+='<div class="card"><div style="font-weight:600;margin-bottom:8px">Leave</div><div class="row">'
     +'<label class="f">Leave days per month<input type="number" id="setLeavePer" min="0" max="31" step="0.5" value="'+(st.leavePerMonth==null?1:st.leavePerMonth)+'" style="width:110px"></label>'
     +'<label class="f">Count leave from<input type="month" id="setLeaveFrom" value="'+esc(st.leaveFrom||"")+'"></label></div>'
