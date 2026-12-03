@@ -3237,12 +3237,17 @@ document.addEventListener("click", function(e){
   }, function(err){ e.target.disabled=false; e.target.textContent="Send request"; toast(err.message, 8000); });
 });
 /* Email through Zoho Mail: Android opens the Zoho Mail app (with the file attached when there is one);
-   other devices open the phone/computer's mail app (set Zoho Mail as the default mail app). */
+   without the app, and on iPhone/computers, Zoho Mail opens in the browser with the email filled in. */
 function openMail(to, subject, body, file){
   if(window.AndroidBridge && AndroidBridge.email){ AndroidBridge.email(to||"", subject, body, file?file.name:"", file?file.b64:"", file?file.mime:""); return; }
   if(file){ var a=document.createElement("a"); a.href="data:"+file.mime+";base64,"+file.b64; a.download=file.name; document.body.appendChild(a); a.click(); a.remove();
-    toast("The file is downloaded. Attach it to the email in Zoho Mail.", 8000); }
-  setTimeout(function(){ location.href="mailto:"+encodeURIComponent(to||"").replace(/%40/g,"@")+"?subject="+encodeURIComponent(subject)+"&body="+encodeURIComponent(body); }, file?800:0);
+    toast("The file is downloaded. Attach it in Zoho Mail. The email text is copied: paste it if the box is empty.", 9000); }
+  // No Zoho Mail app here: open Zoho Mail in the browser, and copy the email text in case the fields come up empty.
+  var mailto="mailto:"+(to||"")+"?subject="+encodeURIComponent(subject)+"&body="+encodeURIComponent(body);
+  var url="https://mail.zoho.com/zm/comp.do?ct="+encodeURIComponent(mailto);
+  try{ navigator.clipboard.writeText("Subject: "+subject+"\n\n"+body).catch(function(){}); }catch(x){}
+  setTimeout(function(){ var w=null; try{ w=window.open(url,"_blank","noopener"); }catch(x){} if(!w) location.href=url; }, file?800:0);
+  if(!file) toast("Zoho Mail opens in the browser. The email text is copied: paste it if the box is empty.", 8000);
 }
 function shareText(text){
   if(window.AndroidBridge && AndroidBridge.shareText){ AndroidBridge.shareText(text); return; }
