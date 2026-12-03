@@ -1,0 +1,5 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {"namespace": "android_app", "package_name": "com.veloxinnovations.attendance",
+             "sha256_cert_fingerprints": ["58:37:57:56:2A:8E:DE:50:22:BE:30:15:BA:BD:05:7A:9E:DD:06:1B:99:C7:A9:F2:0C:1F:29:C8:53:D3:A1:B8"]}
+}]
